@@ -1,0 +1,1800 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dash or Crash – Endurance LCD</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@600;700;800&family=Rajdhani:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  /* =========  Blueprint / neon-line theme  =========
+     Electric-blue outlines on near-black, like a race-engineering HUD.
+     Blue = normal. Warnings keep their own colours (cyan-white, amber, red)
+     so a tier change is never lost in the blue.                          */
+  :root {
+    --bg: #02040a;
+    --blue: #aeb6c2;        /* main line colour (steel grey) */
+    --blue-hi: #eef1f5;     /* bright text / highlights    */
+    --blue-mid: #5d6673;
+    --rgb: 174,182,194;     /* main colour as r,g,b for see-through shades */
+    --blue-dim: rgba(174,182,194,.25);
+    --line: #4a525e;
+    --text: #e6efff;
+    --dim: #87909c;
+    --ok: #aeb6c2;
+    --info: #9fe7ff;
+    --warn: #ffb21a;
+    --crit: #ff2d3d;
+    --none: #26324a;
+    --font: "Rajdhani", "DIN Alternate", "Bahnschrift", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif;
+    --num: "Orbitron", "Rajdhani", "DIN Alternate", "Bahnschrift", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+
+  html, body { margin: 0; color: var(--text); font-family: var(--font); }
+  body {
+    min-height: 100vh; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 18px; padding: 20px;
+    background: radial-gradient(ellipse at 50% 30%, #181b20 0%, #050607 70%);
+  }
+
+  /* ---------- Screen ---------- */
+  #lcd {
+    position: relative; width: 800px; height: 480px; flex: none; overflow: hidden;
+    background-color: var(--bg);
+    background-image:
+      linear-gradient(rgba(174,182,194,.05) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(174,182,194,.05) 1px, transparent 1px);
+    background-size: 20px 20px;
+    border-radius: 6px;
+    box-shadow: 0 0 0 1.5px var(--line), 0 0 0 9px #020203, 0 0 0 10.5px #2a2f37, 0 30px 70px rgba(0,0,0,.8);
+    font-variant-numeric: tabular-nums;
+  }
+  #lcd:has(#banner:not([hidden])) {
+    box-shadow: 0 0 0 2px var(--crit), 0 0 0 9px #010205, 0 0 34px 6px rgba(255,45,61,.45), 0 30px 70px rgba(0,0,0,.8);
+  }
+  .page { position: absolute; inset: 0; display: none; padding: 16px; }
+  .page.active { display: grid; }
+
+  #page-main {
+    grid-template-columns: 104px 1fr 104px;
+    grid-template-rows: 58px 1fr 90px;
+    grid-template-areas:
+      "lights lights lights"
+      "soc    speed  cell"
+      "power  power  power";
+    gap: 14px;
+  }
+
+  /* Shared label style: small, spaced capitals like an engineering HUD */
+  .lname, .blabel, .hname, .k, .dtitle, .tyres-label, .unit {
+    text-transform: uppercase; letter-spacing: 1.6px; font-weight: 700;
+  }
+
+  /* ---------- Lights: outlined panels with a cut corner ---------- */
+  .lights { grid-area: lights; display: flex; gap: 12px; }
+  .light {
+    display: flex; align-items: center; gap: 12px; padding: 0 18px; min-width: 170px;
+    border: 1.5px solid var(--blue); border-radius: 0 16px 0 16px;
+    background: linear-gradient(180deg, rgba(var(--rgb),.08), rgba(var(--rgb),0));
+  }
+  .light.big { flex: 1; }
+  .lamp { width: 22px; height: 22px; flex: none; border: 2px solid var(--blue); background: transparent; }
+  .lname { font-size: 20px; color: var(--blue-hi); }
+  .lstate { font-size: 21px; font-weight: 600; color: var(--dim); margin-left: auto; white-space: nowrap; letter-spacing: .5px; }
+
+  /* ---------- Speed ---------- */
+  .speed {
+    grid-area: speed; position: relative; overflow: hidden;
+    border: 1.5px solid var(--line); border-radius: 0 16px 0 16px;
+  }
+  #speed-graph { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #speed-val {
+    position: absolute; right: 12px; top: 0; transform: translateY(-50%);
+    font-family: var(--num); font-size: 56px; font-weight: 800; line-height: 1; pointer-events: none;
+    color: var(--blue-hi); text-shadow: 0 0 16px rgba(var(--rgb),.7);
+  }
+  #speed-val.nodata { color: var(--warn); font-family: var(--font); font-size: 26px; text-shadow: none; }
+  .as-gauge { border: 0; }
+  .as-gauge #speed-val { left: 50%; right: auto; transform: translate(-50%, -50%); font-size: 80px; letter-spacing: -1px; }
+  .as-gauge #speed-val.nodata { font-size: 28px; }
+  .as-gauge .unit { display: none; }
+  .unit { position: absolute; left: 14px; top: 10px; font-size: 15px; color: var(--dim); }
+
+  /* ---------- Bars ---------- */
+  .vbar, .hbar { --c1: var(--blue-mid); --c2: var(--blue); --glow: rgba(var(--rgb),.45); }
+  [data-lvl="info"]     { --c1: #3aa9ff; --c2: var(--info);  --glow: rgba(159,231,255,.5); }
+  [data-lvl="warning"]  { --c1: #c27200; --c2: var(--warn);  --glow: rgba(255,178,26,.55); }
+  [data-lvl="red"],
+  [data-lvl="critical"] { --c1: #b0000e; --c2: var(--crit);  --glow: rgba(255,45,61,.65); }
+
+  .track { position: relative; overflow: hidden; border: 1.5px solid var(--blue); }
+  .fill { position: absolute; z-index: 1; box-shadow: 0 0 18px var(--glow); }
+  .fill::before, .fill::after { content: ""; position: absolute; pointer-events: none; }
+  .track::before { content: ""; position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+
+  /* Unlit segments show as faint blue blocks; lit ones are solid */
+  .vbar .track { flex: 1; width: 58px; border-radius: 0 10px 0 10px;
+    background: repeating-linear-gradient(to top, rgba(var(--rgb),.13) 0 9px, transparent 9px 13px); background-origin: content-box; padding: 3px; }
+  .vbar .track::before { inset: 3px; background: repeating-linear-gradient(to top, transparent 0 9px, var(--bg) 9px 13px); }
+  .vbar .fill { left: 3px; right: 3px; bottom: 3px; height: 0; background: linear-gradient(to top, var(--c1), var(--c2)); }
+  .vbar .fill::after { left: 0; right: 0; top: 0; height: 2px; background: #fff; box-shadow: 0 0 10px 2px var(--c2); }
+
+  .hbar .track { flex: 1; border-radius: 0 12px 0 12px;
+    background: repeating-linear-gradient(105deg, rgba(var(--rgb),.13) 0 13px, transparent 13px 17px); }
+  .hbar .track::before { background: repeating-linear-gradient(105deg, transparent 0 13px, var(--bg) 13px 17px); }
+  .hbar .fill { top: 3px; bottom: 3px; left: 3px; width: 0; background: linear-gradient(90deg, var(--c1), var(--c2)); }
+  .hbar .fill::after { right: 0; top: 0; bottom: 0; width: 2px; background: #fff; box-shadow: 0 0 12px 3px var(--c2); }
+
+  .vtick { position: absolute; left: 0; right: 0; height: 0; z-index: 3; border-top: 2px dashed rgba(255,255,255,.6); }
+  .vtick.t-info { border-color: var(--info); }
+  .vtick.t-warn { border-color: var(--warn); }
+  .vtick.t-crit { border-color: var(--crit); border-top-style: solid; }
+
+  .vbar { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  #w-soc { grid-area: soc; }
+  #w-cell { grid-area: cell; }
+  .blabel { font-size: 15px; color: var(--blue-hi); white-space: nowrap; letter-spacing: 1px; }
+
+  /* Battery terminal */
+  .cap { width: 26px; height: 9px; margin-bottom: -8px; border: 1.5px solid var(--blue); border-bottom: 0; }
+  [data-lvl="red"] .cap, [data-lvl="critical"] .cap { border-color: var(--crit); background: var(--crit); }
+
+  /* Power zone near the 80 kW limit */
+  .hbar { grid-area: power; display: flex; flex-direction: column; gap: 6px; }
+  .zone {
+    position: absolute; top: 0; bottom: 0; left: 93.75%; right: 0; z-index: 3;
+    background: repeating-linear-gradient(45deg, rgba(255,45,61,.4) 0 4px, transparent 4px 9px);
+    border-left: 1.5px solid var(--crit);
+  }
+  .hname { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); z-index: 4;
+    font-size: 16px; color: #fff; text-shadow: 0 0 6px var(--bg), 0 0 10px var(--bg); }
+  .scale { position: relative; height: 18px; font-size: 15px; font-weight: 600; color: var(--dim); }
+  .scale span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
+  .scale span:first-child { transform: none; }
+  .scale span:last-child { transform: translateX(-100%); }
+
+  [data-lvl="nodata"] .track { border-style: dashed; border-color: var(--warn);
+    background: repeating-linear-gradient(45deg, rgba(255,178,26,.08) 0 6px, transparent 6px 12px); }
+  [data-lvl="nodata"] .track::before { display: none; }
+  [data-lvl="nodata"] .track::after {
+    content: "NO DATA"; position: absolute; inset: 0; z-index: 4; display: flex; letter-spacing: 1px;
+    align-items: center; justify-content: center; font-size: 13px; font-weight: 700; color: var(--warn);
+  }
+  [data-lvl="nodata"] .fill { display: none; }
+  [data-lvl="critical"] .fill { animation: flash .5s steps(1) infinite; }
+  /* Warning tier blinks slowly, critical flashes fast */
+  [data-lvl="warning"] .fill, [data-lvl="warning"] .lamp { animation: blink 1.1s ease-in-out infinite; }
+  @keyframes blink { 0%, 100% { opacity: 1; } 50% { opacity: .3; } }
+  .vbar[data-lvl="warning"] .track, .hbar[data-lvl="warning"] .track, [data-lvl="warning"] .cap { border-color: var(--warn); }
+  .vbar[data-lvl="red"] .track, .vbar[data-lvl="critical"] .track, .hbar[data-lvl="critical"] .track,
+  [data-lvl="red"] .cap, [data-lvl="critical"] .cap { border-color: var(--crit); }
+  .vbar[data-lvl="info"] .track, [data-lvl="info"] .cap { border-color: var(--info); }
+
+  /* ---------- Light levels ---------- */
+  [data-lvl="ok"] .lamp      { background: var(--blue); box-shadow: 0 0 12px 2px rgba(var(--rgb),.7); }
+  [data-lvl="info"] .lamp    { background: var(--info); border-color: var(--info); box-shadow: 0 0 12px 2px rgba(159,231,255,.6); }
+  [data-lvl="warning"] .lamp { background: var(--warn); border-color: var(--warn); box-shadow: 0 0 14px 3px rgba(255,178,26,.6); }
+  [data-lvl="red"] .lamp,
+  [data-lvl="critical"] .lamp { background: var(--crit); border-color: var(--crit); box-shadow: 0 0 16px 4px rgba(255,45,61,.7); }
+  [data-lvl="critical"] .lamp { animation: flash .5s steps(1) infinite; }
+
+  .light[data-lvl="info"]    { border-color: var(--info); }
+  .light[data-lvl="warning"] { border-color: var(--warn); background: linear-gradient(180deg, rgba(255,178,26,.16), rgba(255,178,26,0)); }
+  .light[data-lvl="warning"] .lname, .light[data-lvl="warning"] .lstate { color: var(--warn); }
+  .light[data-lvl="red"],
+  .light[data-lvl="critical"] { border-color: var(--crit); background: linear-gradient(180deg, rgba(255,45,61,.2), rgba(255,45,61,0)); }
+  .light[data-lvl="red"] .lname, .light[data-lvl="critical"] .lname,
+  .light[data-lvl="red"] .lstate, .light[data-lvl="critical"] .lstate { color: #ff8a93; }
+  .light[data-lvl="nodata"] { border-style: dashed; border-color: var(--warn); }
+  .light[data-lvl="nodata"] .lamp { border-color: var(--warn); background: repeating-linear-gradient(45deg, var(--warn) 0 3px, transparent 3px 6px); }
+  .light[data-lvl="nodata"] .lstate { color: var(--warn); }
+  @keyframes flash { 50% { opacity: .2; } }
+
+  /* ---------- Critical banner ---------- */
+  #banner {
+    position: absolute; top: 88px; left: 136px; right: 136px; z-index: 5;
+    padding: 9px 14px; text-align: center; border-radius: 0 16px 0 16px;
+    background: rgba(40,0,4,.92); border: 2px solid var(--crit); color: #fff;
+    font-size: 22px; font-weight: 700; text-transform: uppercase; letter-spacing: 1.5px;
+    box-shadow: 0 0 24px rgba(255,45,61,.55);
+  }
+  /* On the details page, the banner sits at the bottom so it doesn't hide values */
+  #page-detail.active ~ #banner { top: auto; bottom: 16px; left: 16px; right: 16px; }
+
+  /* ---------- On-demand page ---------- */
+  #page-detail { grid-template-columns: 1fr 1fr; grid-template-rows: auto 1fr; gap: 14px 22px; align-content: start; }
+  .dtitle { grid-column: 1 / -1; font-size: 15px; color: var(--dim); }
+  .rows { display: flex; flex-direction: column; padding: 4px 16px; align-self: start;
+    border: 1.5px solid var(--blue); border-radius: 0 16px 0 16px; }
+  .drow { display: flex; justify-content: space-between; align-items: baseline; padding: 11px 2px; border-bottom: 1px solid var(--blue-dim); }
+  .drow:last-child { border-bottom: 0; }
+  .k { font-size: 15px; color: var(--blue-hi); }
+  .v { font-family: var(--num); font-size: 34px; font-weight: 700; color: var(--text); }
+  .v.nodata { color: var(--none); }
+  .v.faster { color: #5dffa6; }
+  .v.slower { color: var(--warn); }
+  .drow[data-lvl="info"] .v { color: var(--info); }
+  .drow[data-lvl="warning"] .v { color: var(--warn); }
+  .drow[data-lvl="red"] .v, .drow[data-lvl="critical"] .v { color: var(--crit); }
+  .tyres { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-content: start; }
+  .tyres-label { grid-column: 1 / -1; font-size: 15px; color: var(--blue-hi); }
+  .tyre {
+    position: relative; padding: 18px 8px 14px; text-align: center;
+    border: 1.5px solid var(--blue); border-radius: 50% / 22%;   /* tyre-like sidewall shape */
+    box-shadow: inset 0 0 0 6px var(--bg), inset 0 0 0 7.5px var(--blue-dim);
+  }
+  .tyre .v { font-size: 42px; }
+  .tyre .k { font-size: 13px; color: var(--dim); }
+
+  /* ---------- Empty / error state ---------- */
+  #overlay {
+    position: absolute; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center;
+    text-align: center; padding: 40px; font-size: 24px; font-weight: 700; letter-spacing: 2px;
+    text-transform: uppercase; color: var(--blue-hi); background: rgba(2,4,10,.94);
+  }
+
+  /* ---------- Controls under the screen ---------- */
+  .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; width: 800px; }
+  button {
+    font: inherit; font-size: 14px; font-weight: 700; letter-spacing: .8px; text-transform: uppercase; white-space: nowrap;
+    padding: 10px 12px; cursor: pointer; color: var(--blue-hi);
+    background: transparent; border: 1.5px solid var(--blue); border-radius: 0 12px 0 12px;
+  }
+  button:hover { background: rgba(var(--rgb),.14); }
+  button:active { transform: translateY(1px); }
+  button:disabled { opacity: .4; cursor: default; }
+  button:focus-visible { outline: 2px solid var(--info); outline-offset: 3px; }
+  #btn-load { background: var(--blue); color: #0b0d10; }
+  #btn-load:hover { background: #4b8cff; }
+  #status { color: var(--dim); font-size: 15px; font-weight: 600; min-width: 96px; text-align: right; }
+  #seek { flex: 1; min-width: 60px; accent-color: var(--blue); cursor: pointer; }
+  #seek:disabled { opacity: .35; cursor: default; }
+
+  .pulse .track, .light.pulse { animation: pulse 1.1s ease-out 1; }
+  @keyframes pulse {
+    0%   { box-shadow: 0 0 0 0 var(--pulse-c, rgba(255,178,26,.9)); }
+    100% { box-shadow: 0 0 0 18px rgba(0,0,0,0); }
+  }
+
+  .tyre[data-temp="cold"] { border-color: var(--info); }
+  .tyre[data-temp="cold"] .v { color: var(--info); }
+  .tyre[data-temp="hot"]  { border-color: var(--warn); }
+  .tyre[data-temp="hot"] .v { color: var(--warn); }
+  .tyre[data-temp="over"] { border-color: var(--crit); }
+  .tyre[data-temp="over"] .v { color: var(--crit); }
+
+  /* =========  Cockpit theme (default)  =========
+     Teal instrument lines on deep navy, red needle, rounded panels.
+     Switch with the THEME button or the T key.                      */
+  body.theme-cockpit {
+    --bg: #0a1620; --rgb: 47,224,230;
+    --blue: #2fe0e6; --blue-hi: #b4f8fa; --blue-mid: #128690; --blue-dim: rgba(47,224,230,.25);
+    --line: #1f4f5a; --text: #eefcfd; --dim: #62a7ae;
+    --ok: #2fe0e6; --info: #ffffff; --warn: #ffb21a; --crit: #ff2a3d; --none: #284650;
+    background: radial-gradient(ellipse at 50% 30%, #14293b 0%, #060c12 70%);
+  }
+  .theme-cockpit #lcd {
+    background-image: radial-gradient(ellipse at 50% 42%, #153246 0%, #0b1823 52%, #060d14 100%);
+    background-size: auto; border-radius: 18px;
+    box-shadow: 0 0 0 1.5px #1f4f5a, 0 0 0 9px #03070b, 0 0 0 10.5px #173c47, 0 30px 70px rgba(0,0,0,.8);
+  }
+  .page { z-index: 0; }
+  .deco { position: absolute; inset: 0; z-index: -1; pointer-events: none; display: none; }
+  .theme-cockpit .deco { display: block; }
+  .theme-cockpit .light, .theme-cockpit .speed, .theme-cockpit .rows,
+  .theme-cockpit button, .theme-cockpit #banner { border-radius: 12px; }
+  .theme-cockpit .light { background: linear-gradient(180deg, rgba(47,224,230,.07), rgba(47,224,230,.01)); }
+  .theme-cockpit .lamp { border-radius: 50%; }
+  .theme-cockpit #btn-load { color: #03161b; }
+  .theme-cockpit #btn-load:hover { background: #6cecf0; }
+  .theme-cockpit .vbar .track { border-radius: 8px; }
+  .theme-cockpit .hbar .track { border-radius: 8px; }
+  .theme-cockpit .light[data-lvl="red"], .theme-cockpit .light[data-lvl="critical"] {
+    background: rgba(255,42,61,.16); box-shadow: inset 0 0 18px rgba(255,42,61,.25);
+  }
+  .theme-cockpit #banner {
+    background: rgba(70,0,8,.92); color: #ff6672; letter-spacing: 3px; font-size: 21px;
+    box-shadow: 0 0 26px rgba(255,42,61,.5), inset 0 0 14px rgba(255,42,61,.25);
+  }
+  .theme-cockpit .as-gauge #speed-val { font-size: 44px; color: #fff; text-shadow: 0 0 14px rgba(47,224,230,.65); }
+  .theme-cockpit .as-gauge #speed-val.nodata { font-size: 22px; color: var(--warn); }
+
+  /* Tyres as round temperature rings (on-demand page) */
+  .theme-cockpit .tyres { justify-items: center; gap: 10px; }
+  .theme-cockpit .tyre {
+    width: 142px; height: 142px; padding: 0; border: 0; border-radius: 50%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: radial-gradient(circle, #10273a 0%, #08121b 70%); box-shadow: none; --ring: var(--blue);
+  }
+  .theme-cockpit .tyre::before {
+    content: ""; position: absolute; inset: 0; border-radius: 50%;
+    background: conic-gradient(from 225deg, var(--ring) calc(var(--p, 0) * 270deg), rgba(47,224,230,.13) 0 270deg, transparent 0);
+    -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 9px), #000 calc(100% - 8px));
+            mask: radial-gradient(farthest-side, transparent calc(100% - 9px), #000 calc(100% - 8px));
+    filter: drop-shadow(0 0 6px var(--ring));
+  }
+  .theme-cockpit .tyre .v { font-size: 36px; }
+  .theme-cockpit .tyre .k { font-size: 11px; }
+  .theme-cockpit .tyre[data-temp="cold"] { --ring: var(--info); }
+  .theme-cockpit .tyre[data-temp="hot"]  { --ring: var(--warn); }
+  .theme-cockpit .tyre[data-temp="over"] { --ring: var(--crit); }
+
+  /* ---------- On-demand page: car with tyres on its wheels ---------- */
+  #page-detail { grid-template-rows: auto 1fr; }
+  .rows { align-self: stretch; justify-content: space-evenly; }
+  .tyres, .theme-cockpit .tyres { position: relative; display: block; }
+  .tyres-label { position: absolute; left: 0; right: 0; top: 0; text-align: center; }
+  .car { position: absolute; left: 50%; top: calc(26px + (100% - 26px) * .13); height: calc((100% - 26px) * .74); transform: translateX(-50%);
+         overflow: visible; filter: drop-shadow(0 0 6px rgba(var(--rgb),.6)); }
+  .car { --car: var(--blue); --car-hi: var(--blue-hi); --car-fill: rgba(var(--rgb),.07); --car-fill2: rgba(var(--rgb),.13); --wheel: #05080b; }
+  .car .part, .car .body { fill: var(--car-fill); stroke: var(--car); stroke-width: 1.2; stroke-linejoin: round; }
+  .car .body { fill: var(--car-fill2); }
+  .car .cockpit { fill: var(--bg); stroke: var(--car-hi); stroke-width: 1.3; }
+  .car .halo { fill: none; stroke: var(--car-hi); stroke-width: 2.2; stroke-linecap: round; }
+  .car .spine { stroke: var(--car); opacity: .6; stroke-width: 1.1; stroke-dasharray: 3 3; }
+  .car .arm line, .car line.arm { stroke: var(--car); stroke-width: 1; opacity: .75; }
+  .car .wingline path { fill: none; stroke: var(--car); stroke-width: .9; opacity: .75; }
+  .car .louvre line { stroke: var(--car); stroke-width: 1; opacity: .6; }
+  .car .wheel { fill: var(--wheel); stroke: var(--car); stroke-width: 1.3; }
+  .car .tread line { stroke: var(--car); stroke-width: 1; opacity: .45; }
+  .car .axle line { stroke: var(--car); opacity: .45; stroke-width: 2; }
+  /* Wheel centres in the drawing: x 22/98 of 120, y 62/236 of 300 */
+  .tyre, .theme-cockpit .tyre { position: absolute; width: 134px; height: 134px; padding: 0;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; transform: translate(-50%, -50%); }
+  /* Car is 74% of the area, centred; wheel centres sit at 20.7% and 78.7% of its height */
+  .tyre.fl, .tyre.rl { left: calc(50% - 116px); }
+  .tyre.fr, .tyre.rr { left: calc(50% + 116px); }
+  .tyre.fl, .tyre.fr { top: calc(26px + (100% - 26px) * (.13 + .74 * .207)); }
+  .tyre.rl, .tyre.rr { top: calc(26px + (100% - 26px) * (.13 + .74 * .787)); }
+  .tyre .v, .theme-cockpit .tyre .v { font-size: 40px; }
+  .tyre .k, .theme-cockpit .tyre .k { font-size: 13px; letter-spacing: 2px; }
+  .tyre { border-radius: 50%; background: var(--bg); }
+  .theme-cockpit .tyre { border-radius: 50%; }
+
+  /* ---------- Decorative lines, watermark, header ---------- */
+  .deco-lines { stroke: var(--deco, #2fe0e6); filter: drop-shadow(0 0 5px var(--deco-glow, rgba(47,224,230,.8))); }
+  .team-mark {
+    position: absolute; inset: 0; z-index: 0; pointer-events: none; overflow: hidden;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .team-mark span {
+    font-family: var(--font); font-style: italic; font-weight: 800; font-size: 74px; letter-spacing: 3px;
+    white-space: nowrap; color: transparent; transform: skewX(-6deg) translateY(10px);
+    -webkit-text-stroke: 1.5px var(--mark, rgba(255,255,255,.06));
+  }
+  .team-head {
+    width: 800px; display: flex; align-items: baseline; gap: 12px;
+    font-family: var(--font); font-style: italic; font-weight: 800; font-size: 22px; letter-spacing: 2px;
+    color: var(--blue-hi);
+  }
+  .team-head span { font-style: normal; font-weight: 600; font-size: 15px; letter-spacing: 1px; color: var(--dim); }
+
+  /* =========  Classic theme (default)  =========
+     The original colours (black, green for normal, blue for speed and power)
+     with the newer shapes (needle dial, honeycomb pack, race car).          */
+  body.theme-cockpit.theme-classic {
+    --bg: #000; --rgb: 110,125,150;
+    --blue: #2f7bff; --blue-hi: #dfe5ee; --blue-mid: #1f4fff; --blue-dim: rgba(255,255,255,.1);
+    --line: #2c3038; --text: #f2f4f7; --dim: #8a919c;
+    --ok: #2bd46a; --info: #38c6ff; --warn: #ffb000; --crit: #ff2b2b; --none: #3d424c;
+    --font: "DIN Alternate", "Bahnschrift", "Roboto Condensed", "Arial Narrow", system-ui, sans-serif;
+    --num: var(--font);
+    --deco: #3d8bff; --deco-glow: rgba(47,123,255,.8); --mark: rgba(255,255,255,.055);
+    background: radial-gradient(ellipse at 50% 30%, #23272f 0%, #121418 70%);
+  }
+  .theme-classic #lcd {
+    background-image: radial-gradient(ellipse at 50% 45%, #0d1118 0%, #000 72%); background-size: auto;
+    border-radius: 14px;
+    box-shadow: 0 0 0 1px #2e333d, 0 0 0 10px #07080a, 0 0 0 11px #2a2e36, 0 30px 70px rgba(0,0,0,.7);
+  }
+  .theme-classic :is(.lname, .blabel, .hname, .k, .dtitle, .tyres-label, .unit, .team-head) { text-transform: none; letter-spacing: .3px; }
+  .theme-classic .lname { font-size: 24px; color: var(--text); }
+  .theme-classic .blabel { font-size: 18px; color: var(--dim); }
+  .theme-classic .k { color: var(--dim); font-size: 19px; }
+
+  /* Lights */
+  .theme-classic .light { border: 3px solid var(--line); border-radius: 10px; background: linear-gradient(180deg, #11141b, #090b0f); }
+  .theme-classic .light[data-lvl="info"] { border-color: var(--info); }
+  .theme-classic .light[data-lvl="warning"] { border-color: var(--warn); background: linear-gradient(180deg, #2a1f05, #0c0a04); }
+  .theme-classic .light[data-lvl="red"], .theme-classic .light[data-lvl="critical"] { border-color: var(--crit); background: linear-gradient(180deg, #2c0709, #0e0304); }
+  .theme-classic .light[data-lvl="nodata"] { border-style: dashed; border-color: var(--warn); }
+  .theme-classic .lamp { width: 26px; height: 26px; border: 0; border-radius: 50%; background: var(--none); }
+  .theme-classic [data-lvl="ok"] .lamp { background: var(--ok); box-shadow: 0 0 14px 3px rgba(46,224,122,.55); }
+  .theme-classic [data-lvl="info"] .lamp { background: var(--info); box-shadow: 0 0 14px 3px rgba(56,198,255,.55); }
+  .theme-classic [data-lvl="warning"] .lamp { background: var(--warn); box-shadow: 0 0 16px 4px rgba(255,178,26,.6); }
+  .theme-classic [data-lvl="red"] .lamp, .theme-classic [data-lvl="critical"] .lamp { background: var(--crit); box-shadow: 0 0 18px 5px rgba(255,45,61,.7); }
+  .theme-classic .light[data-lvl="nodata"] .lamp { background: repeating-linear-gradient(45deg, #777 0 4px, #222 4px 8px); box-shadow: none; }
+
+  /* Bars: green when fine, blue power, amber/red at warnings */
+  .theme-classic [data-lvl="ok"] { --c1: #0f9a4c; --c2: #6dffb0; --glow: rgba(46,224,122,.45); }
+  .theme-classic .hbar[data-lvl="plain"] { --c1: #1f4fff; --c2: #7fe0ff; --glow: rgba(56,198,255,.4); }
+  :where(.theme-classic) .track { border: 2px solid var(--line); }
+  :where(.theme-classic) .cap { border-color: #4a515e; }
+  .theme-classic .vbar .track, .theme-classic .hbar .track { border-radius: 10px; }
+
+  /* Speed */
+  .theme-classic .as-gauge #speed-val { font-family: var(--font); font-size: 48px; font-weight: 700; color: #fff; text-shadow: 0 0 18px rgba(120,190,255,.35); }
+  .theme-classic .as-gauge #speed-val.nodata { font-size: 24px; color: var(--warn); text-shadow: none; }
+
+  /* Banner */
+  .theme-classic #banner {
+    background: linear-gradient(180deg, #ff3b4a, #d6111f); color: #fff; border: 0; border-radius: 10px;
+    text-transform: none; letter-spacing: 0; font-size: 26px;
+    box-shadow: 0 0 30px rgba(255,45,61,.55), 0 8px 20px rgba(0,0,0,.6);
+  }
+
+  /* Details page */
+  .theme-classic .rows { border: 2px solid var(--line); border-radius: 14px; background: linear-gradient(180deg, #0f1218, #08090c); }
+  .theme-classic .tyre { --ring: var(--ok); background: radial-gradient(circle, #161a22 0%, #050608 70%); }
+  .theme-classic .tyre::before {
+    background: conic-gradient(from 225deg, var(--ring) calc(var(--p, 0) * 270deg), rgba(255,255,255,.1) 0 270deg, transparent 0);
+  }
+  .theme-classic .car { --car: #d4dbe6; --car-hi: #ffffff; --car-fill: rgba(255,255,255,.03); --car-fill2: rgba(255,255,255,.07); --wheel: #0b0d10; }
+  .theme-classic .car { filter: drop-shadow(0 0 5px rgba(120,190,255,.35)); }
+
+  /* Controls */
+  .theme-classic button {
+    text-transform: none; letter-spacing: 0; font-size: 15px; color: var(--text); border-radius: 10px;
+    border: 1px solid #3a404c; background: linear-gradient(180deg, #2a2f39, #1c2027); box-shadow: 0 2px 0 #0b0c0f;
+  }
+  .theme-classic button:hover { background: linear-gradient(180deg, #333946, #222731); }
+  .theme-classic #btn-load { color: #fff; background: linear-gradient(180deg, #2a78ff, #1856c9); border-color: #3d86ff; }
+  .theme-classic #seek { accent-color: #38c6ff; }
+
+  /* ---------- Details page: bigger rows and a compact event log ---------- */
+  .leftcol { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
+  .leftcol .rows { flex: 1; justify-content: space-evenly; }
+  .leftcol .drow { align-items: center; padding: 10px 2px; }
+  .leftcol .drow .k { flex: 1; font-size: 20px; }
+  .leftcol .v { font-size: 40px; }
+  .events {
+    flex: none; overflow: hidden; padding: 6px 14px 8px;
+    border: 1.5px solid var(--line); border-radius: 0 16px 0 16px;
+  }
+  .ehead { font-size: 12px; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: 1.4px; margin-bottom: 2px; }
+  #event-list { list-style: none; margin: 0; padding: 0; }
+  #event-list li { display: flex; gap: 10px; align-items: baseline; padding: 1px 0; font-size: 15px; font-weight: 600; }
+  #event-list li:first-child { font-size: 16px; }
+  #event-list .et { width: 50px; flex: none; color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; }
+  #event-list li.empty { color: var(--dim); font-size: 15px; }
+  #event-list li[data-level="info"] .ex { color: var(--info); }
+  #event-list li[data-level="warning"] .ex { color: var(--warn); }
+  #event-list li[data-level="critical"] .ex { color: var(--crit); }
+  #event-list li[data-level="ok"] .ex { color: var(--text); }
+  .theme-cockpit .events { border-radius: 12px; border-color: var(--line); }
+  .theme-classic .events { border: 2px solid var(--line); border-radius: 14px; background: linear-gradient(180deg, #0f1218, #08090c); }
+  .theme-classic .ehead { text-transform: none; letter-spacing: .3px; font-size: 13px; }
+  .theme-classic .leftcol .drow .k { font-size: 21px; }
+
+  /* Drop a log file on the page */
+  body.dragging #lcd { outline: 3px dashed var(--info); outline-offset: 6px; }
+  .hint { width: 800px; font-size: 13px; color: var(--dim); }
+
+  /* =========  "Wow" layer: start-up, splash, transitions, glass  ========= */
+  /* Glass sheen over the screen, like a real display */
+  #lcd::after {
+    content: ""; position: absolute; inset: 0; z-index: 20; pointer-events: none; border-radius: inherit;
+    background: linear-gradient(125deg, rgba(255,255,255,.075) 0%, rgba(255,255,255,.02) 26%, rgba(255,255,255,0) 44%);
+  }
+
+  /* Pages slide in when switched */
+  .page.active { animation: pagein .28s ease-out; }
+  @keyframes pagein { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+
+  /* Start screen */
+  #overlay:has(.splash) { background: radial-gradient(ellipse at 50% 45%, rgba(var(--rgb),.12), transparent 65%), var(--bg); }
+  #overlay .splash { display: flex; flex-direction: column; align-items: center; gap: 10px; position: relative; width: 100%; }
+  .splash-name {
+    font-family: var(--font); font-style: italic; font-weight: 800; font-size: 56px; letter-spacing: 3px;
+    color: var(--text); text-transform: none; text-shadow: 0 0 24px rgba(var(--rgb),.6), 0 0 2px #fff;
+  }
+  .splash-sub { font-size: 16px; letter-spacing: 6px; text-transform: uppercase; color: var(--dim); }
+  .splash-cta { margin-top: 26px; font-size: 17px; letter-spacing: 1px; text-transform: none; color: var(--blue-hi); animation: breathe 2.4s ease-in-out infinite; }
+  @keyframes breathe { 50% { opacity: .45; } }
+  .splash-streaks { position: absolute; left: -40px; right: -40px; top: -40px; bottom: 60px; overflow: hidden; pointer-events: none; }
+  .splash-streaks i {
+    position: absolute; left: 0; height: 2px; width: 220px; border-radius: 2px;
+    background: linear-gradient(90deg, transparent, var(--blue), #fff);
+    box-shadow: 0 0 10px var(--blue); opacity: .7; animation: streak 1.6s linear infinite;
+  }
+  .splash-streaks i:nth-child(1) { top: 18%; animation-delay: 0s; }
+  .splash-streaks i:nth-child(2) { top: 42%; animation-delay: .5s; width: 320px; }
+  .splash-streaks i:nth-child(3) { top: 64%; animation-delay: .9s; width: 160px; }
+  .splash-streaks i:nth-child(4) { top: 86%; animation-delay: 1.25s; width: 260px; }
+  @keyframes streak { from { transform: translateX(-340px); } to { transform: translateX(980px); } }
+
+  /* Start-up sequence: team name reveal, then a full instrument sweep */
+  #boot {
+    position: absolute; inset: 0; z-index: 12; display: none; pointer-events: none;
+    flex-direction: column; align-items: center; justify-content: center;
+    background: radial-gradient(ellipse at 50% 50%, rgba(var(--rgb),.14), transparent 70%), var(--bg);
+  }
+  #boot.run { display: flex; animation: bootfade 3.2s linear forwards; }
+  @keyframes bootfade { 0% { opacity: 0; } 7% { opacity: 1; } 34% { opacity: 1; } 44%, 100% { opacity: 0; } }
+  .boot-name {
+    font-family: var(--font); font-style: italic; font-weight: 800; font-size: 54px; color: var(--text);
+    text-shadow: 0 0 26px rgba(var(--rgb),.75), 0 0 2px #fff;
+  }
+  #boot.run .boot-name { animation: bootname 1.1s cubic-bezier(.2,.8,.2,1) both; }
+  @keyframes bootname { from { letter-spacing: 34px; opacity: 0; filter: blur(8px); } to { letter-spacing: 3px; opacity: 1; filter: blur(0); } }
+  .boot-line { height: 2px; width: 0; margin: 14px 0 10px; background: var(--blue); box-shadow: 0 0 12px var(--blue); }
+  #boot.run .boot-line { animation: bootline .9s .25s ease-out forwards; }
+  @keyframes bootline { to { width: 440px; } }
+  .boot-sub { font-size: 14px; letter-spacing: 7px; text-transform: uppercase; color: var(--dim); }
+
+  /* Details page: tyre rings sweep in, a scanner passes over the car */
+  #page-detail.active .tyre::before { animation: ringin .8s cubic-bezier(.2,.8,.2,1); }
+  @keyframes ringin { from { transform: rotate(-140deg); opacity: 0; } to { transform: none; opacity: 1; } }
+  .scan {
+    position: absolute; left: 50%; width: 200px; transform: translateX(-50%); overflow: hidden; pointer-events: none;
+    top: calc(26px + (100% - 26px) * .11); height: calc((100% - 26px) * .78);
+  }
+  .scan::before {
+    content: ""; position: absolute; left: 0; right: 0; height: 46px; top: -46px; opacity: .45;
+    background: linear-gradient(180deg, transparent, var(--blue) 92%, #fff 100%);
+    -webkit-mask: linear-gradient(90deg, transparent, #000 25%, #000 75%, transparent);
+            mask: linear-gradient(90deg, transparent, #000 25%, #000 75%, transparent);
+    animation: scan 3.4s linear infinite;
+  }
+  @keyframes scan { to { top: 100%; } }
+
+  /* LIVE indicator in the header (outside the driver's screen) */
+  .live { margin-left: auto; font-style: normal; font-size: 13px; letter-spacing: 2px; color: var(--dim); display: flex; align-items: center; gap: 8px; }
+  .live::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--none); }
+  .live[data-state="live"] { color: #ff5a5a; }
+  .live[data-state="live"]::before { background: #ff3b3b; box-shadow: 0 0 10px #ff3b3b; animation: breathe 1.2s ease-in-out infinite; }
+  .live[data-state="paused"]::before { background: var(--warn); }
+  .live[data-state="boot"]::before { background: var(--info); box-shadow: 0 0 10px var(--info); }
+</style>
+</head>
+<body>
+
+<div class="team-head">FAST AND FURIOUS <span>Endurance dash</span><b id="live" class="live" data-state="idle">NO LOG</b></div>
+
+<div id="lcd">
+  <!-- Team name, very faint, behind everything: never competes with the data -->
+  <div class="team-mark" aria-hidden="true"><span>FAST AND FURIOUS</span></div>
+  <!-- ===== Page 1: main screen (lane 1 signals only) ===== -->
+  <div class="page active" id="page-main">
+    <svg class="deco" viewBox="0 0 800 480" aria-hidden="true">
+      <g class="deco-lines" fill="none" stroke-width="2" stroke-linejoin="round">
+        <polyline points="134,370 262,370 296,346"/>
+        <polyline points="666,370 538,370 504,346"/>
+      </g>
+    </svg>
+    <div class="lights">
+      <div class="light big" id="w-fault" data-signal="15">
+        <span class="lamp"></span><span class="lname">Fault</span><span class="lstate" id="fault-state"></span>
+      </div>
+      <div class="light" id="w-motor" data-signal="6">
+        <span class="lamp"></span><span class="lname">Motor</span>
+      </div>
+      <div class="light" id="w-inv" data-signal="7">
+        <span class="lamp"></span><span class="lname">Inverter</span>
+      </div>
+    </div>
+
+    <div class="vbar" id="w-soc" data-signal="3">
+      <div class="cap"></div>
+      <div class="track"><div class="fill"></div></div>
+      <div class="blabel">Battery</div>
+    </div>
+
+    <div class="speed" id="w-speed" data-signal="1">
+      <canvas id="speed-graph"></canvas>
+      <div class="unit">Speed km/h, last 10 s</div>
+      <div id="speed-val" class="nodata">no data</div>
+    </div>
+
+    <div class="vbar" id="w-cell" data-signal="4">
+      <div class="cap"></div>
+      <div class="track"><div class="fill"></div></div>
+      <div class="blabel">Cell temp</div>
+    </div>
+
+    <div class="hbar" id="w-power" data-signal="9">
+      <div class="track"><div class="fill"></div><div class="zone"></div><span class="hname">Power</span></div>
+      <div class="scale"><span style="left:0">0</span><span style="left:25%">20</span><span style="left:50%">40</span><span style="left:75%">60</span><span style="left:100%">80 kW</span></div>
+    </div>
+  </div>
+
+  <!-- ===== Page 2: on-demand page (lane 2 signals only) ===== -->
+  <div class="page" id="page-detail">
+    <div class="dtitle">Details (press PAGE to go back)</div>
+    <div class="leftcol">
+      <div class="rows">
+        <div class="drow" id="d-cellv" data-signal="5"><span class="k">Lowest cell</span><span class="v">--</span></div>
+        <div class="drow" id="d-inv" data-signal="7"><span class="k">Inverter</span><span class="v">--</span></div>
+        <div class="drow" id="d-coolant" data-signal="8"><span class="k">Coolant</span><span class="v">--</span></div>
+        <div class="drow" id="d-delta" data-signal="10"><span class="k">Lap delta</span><span class="v">--</span></div>
+        <div class="drow" id="d-regen" data-signal="14"><span class="k">Regen level</span><span class="v">--</span></div>
+      </div>
+      <!-- Event log: what happened this lap, newest first -->
+      <div class="events">
+        <div class="ehead">Events this lap</div>
+        <ul id="event-list"><li class="empty">No events yet</li></ul>
+      </div>
+    </div>
+    <div class="tyres" id="d-tyres" data-signal="12">
+      <div class="tyres-label">Tyres °C</div>
+      <!-- Top view of an open-wheel race car; the four tyre readouts sit on its wheels -->
+      <svg class="car" viewBox="0 0 120 300" aria-hidden="true">
+        <!-- Top view of an open-wheel race car, front at the top (original drawing) -->
+        <g class="axle"><line x1="-30" y1="62" x2="150" y2="62"/><line x1="-30" y1="236" x2="150" y2="236"/></g>
+        <!-- suspension arms -->
+        <g class="arm">
+          <line x1="33" y1="54" x2="54" y2="47"/><line x1="33" y1="56" x2="55" y2="64"/>
+          <line x1="33" y1="70" x2="54" y2="68"/><line x1="33" y1="72" x2="56" y2="86"/>
+          <line x1="87" y1="54" x2="66" y2="47"/><line x1="87" y1="56" x2="65" y2="64"/>
+          <line x1="87" y1="70" x2="66" y2="68"/><line x1="87" y1="72" x2="64" y2="86"/>
+          <line x1="36" y1="228" x2="50" y2="222"/><line x1="36" y1="232" x2="51" y2="236"/>
+          <line x1="36" y1="244" x2="52" y2="246"/>
+          <line x1="84" y1="228" x2="70" y2="222"/><line x1="84" y1="232" x2="69" y2="236"/>
+          <line x1="84" y1="244" x2="68" y2="246"/>
+        </g>
+        <!-- front wing -->
+        <path class="part" d="M8 8 Q60 19 112 8 L110 27 Q60 35 10 27 Z"/>
+        <g class="wingline"><path d="M10 13 Q60 24 110 13"/><path d="M10 18 Q60 28 110 18"/><path d="M10 23 Q60 32 110 23"/></g>
+        <path class="part" d="M3 5 H10 L12 31 H5 Z"/><path class="part" d="M117 5 H110 L108 31 H115 Z"/>
+        <!-- floor -->
+        <path class="part" d="M44 106 L28 120 L23 140 L23 204 L30 216 L90 216 L97 204 L97 140 L92 120 L76 106 Z"/>
+        <!-- sidepods -->
+        <path class="body" d="M49 112 C37 118 30 132 30 150 L32 194 C34 206 42 212 50 214 Z"/>
+        <path class="body" d="M71 112 C83 118 90 132 90 150 L88 194 C86 206 78 212 70 214 Z"/>
+        <g class="louvre">
+          <line x1="34" y1="122" x2="46" y2="116"/><line x1="86" y1="122" x2="74" y2="116"/>
+          <line x1="35" y1="164" x2="44" y2="161"/><line x1="35" y1="170" x2="44" y2="167"/><line x1="35" y1="176" x2="44" y2="173"/><line x1="35" y1="182" x2="44" y2="179"/><line x1="36" y1="188" x2="44" y2="185"/>
+          <line x1="85" y1="164" x2="76" y2="161"/><line x1="85" y1="170" x2="76" y2="167"/><line x1="85" y1="176" x2="76" y2="173"/><line x1="85" y1="182" x2="76" y2="179"/><line x1="84" y1="188" x2="76" y2="185"/>
+        </g>
+        <!-- nose, chassis and engine cover -->
+        <path class="body" d="M54 22 Q60 14 66 22 L70 100 Q60 104 50 100 Z"/>
+        <path class="body" d="M50 100 C46 112 46 126 47 140 L49 230 C52 246 56 254 60 256 C64 254 68 246 71 230 L73 140 C74 126 74 112 70 100 Z"/>
+        <line class="spine" x1="60" y1="26" x2="60" y2="96"/>
+        <!-- mirrors -->
+        <ellipse class="part" cx="39" cy="121" rx="5" ry="2.5"/><ellipse class="part" cx="81" cy="121" rx="5" ry="2.5"/>
+        <g class="arm"><line x1="44" y1="122" x2="49" y2="124"/><line x1="76" y1="122" x2="71" y2="124"/></g>
+        <!-- cockpit, halo, airbox -->
+        <rect class="cockpit" x="52" y="126" width="16" height="32" rx="8"/>
+        <path class="halo" d="M48 130 Q48 116 60 114 Q72 116 72 130 M60 114 V104"/>
+        <ellipse class="cockpit" cx="60" cy="168" rx="6" ry="4"/>
+        <line class="spine" x1="60" y1="174" x2="60" y2="250"/>
+        <!-- wheels with tread -->
+        <rect class="wheel" x="11" y="42" width="22" height="40" rx="6"/><rect class="wheel" x="87" y="42" width="22" height="40" rx="6"/>
+        <rect class="wheel" x="8" y="212" width="28" height="48" rx="7"/><rect class="wheel" x="84" y="212" width="28" height="48" rx="7"/>
+        <g class="tread"><line x1="14" y1="47" x2="30" y2="47"/><line x1="14" y1="51" x2="30" y2="51"/><line x1="14" y1="55" x2="30" y2="55"/><line x1="14" y1="59" x2="30" y2="59"/><line x1="14" y1="63" x2="30" y2="63"/><line x1="14" y1="67" x2="30" y2="67"/><line x1="14" y1="71" x2="30" y2="71"/><line x1="14" y1="75" x2="30" y2="75"/><line x1="90" y1="47" x2="106" y2="47"/><line x1="90" y1="51" x2="106" y2="51"/><line x1="90" y1="55" x2="106" y2="55"/><line x1="90" y1="59" x2="106" y2="59"/><line x1="90" y1="63" x2="106" y2="63"/><line x1="90" y1="67" x2="106" y2="67"/><line x1="90" y1="71" x2="106" y2="71"/><line x1="90" y1="75" x2="106" y2="75"/><line x1="11" y1="217" x2="33" y2="217"/><line x1="11" y1="221" x2="33" y2="221"/><line x1="11" y1="225" x2="33" y2="225"/><line x1="11" y1="229" x2="33" y2="229"/><line x1="11" y1="233" x2="33" y2="233"/><line x1="11" y1="237" x2="33" y2="237"/><line x1="11" y1="241" x2="33" y2="241"/><line x1="11" y1="245" x2="33" y2="245"/><line x1="11" y1="249" x2="33" y2="249"/><line x1="11" y1="253" x2="33" y2="253"/><line x1="87" y1="217" x2="109" y2="217"/><line x1="87" y1="221" x2="109" y2="221"/><line x1="87" y1="225" x2="109" y2="225"/><line x1="87" y1="229" x2="109" y2="229"/><line x1="87" y1="233" x2="109" y2="233"/><line x1="87" y1="237" x2="109" y2="237"/><line x1="87" y1="241" x2="109" y2="241"/><line x1="87" y1="245" x2="109" y2="245"/><line x1="87" y1="249" x2="109" y2="249"/><line x1="87" y1="253" x2="109" y2="253"/></g>
+        <!-- diffuser and rear wing -->
+        <path class="part" d="M50 254 H70 L66 264 H54 Z"/>
+        <line class="arm" x1="60" y1="262" x2="60" y2="268"/>
+        <path class="part" d="M11 262 H18 V293 H11 Z"/><path class="part" d="M109 262 H102 V293 H109 Z"/>
+        <rect class="part" x="18" y="268" width="84" height="10" rx="2"/>
+        <rect class="part" x="18" y="281" width="84" height="7" rx="2"/>
+      </svg>
+      <div class="scan" aria-hidden="true"></div>
+      <div class="tyre fl"><div class="v">--</div><div class="k">FL</div></div>
+      <div class="tyre fr"><div class="v">--</div><div class="k">FR</div></div>
+      <div class="tyre rl"><div class="v">--</div><div class="k">RL</div></div>
+      <div class="tyre rr"><div class="v">--</div><div class="k">RR</div></div>
+    </div>
+  </div>
+
+  <div id="banner" hidden></div>
+  <!-- Start screen before a log is loaded (error messages replace it) -->
+  <div id="overlay">
+    <div class="splash">
+      <div class="splash-streaks" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <div class="splash-name">FAST AND FURIOUS</div>
+      <div class="splash-sub">Endurance dash</div>
+      <div class="splash-cta">Drop a lap log here or press Load log</div>
+    </div>
+  </div>
+  <!-- Start-up sequence played once when a log loads -->
+  <div id="boot" aria-hidden="true">
+    <div class="boot-name">FAST AND FURIOUS</div>
+    <div class="boot-line"></div>
+    <div class="boot-sub">System check</div>
+  </div>
+</div>
+
+<div class="controls">
+  <button id="btn-load">Load log</button>
+  <input type="file" id="file-input" accept=".csv,.txt,text/csv,text/plain" hidden>
+  <button id="btn-page">PAGE (P)</button>
+  <button id="btn-ack">ACK (A)</button>
+  <button id="btn-theme" title="Switch look (T)">Theme</button>
+  <button id="btn-sound" title="Warning sounds on/off (M)">Sound on</button>
+  <button id="btn-pause" disabled>Pause</button>
+  <input type="range" id="seek" min="0" max="1" step="0.01" value="0" disabled aria-label="Jump to a time in the log">
+  <span id="status">No log loaded</span>
+</div>
+<div class="hint">Keys: P page · A ack · Space pause · T theme · M sound · F full screen · drop a log file anywhere to load it</div>
+
+<script>
+/* =====================================================================
+   1. CONFIG LINE
+   Paste the exact line from your Signal Sheet here. Everything below
+   reads its lanes, speeds, forms and warnings from this one line.
+   ===================================================================== */
+const CONFIG = "CT2|END|1MB,3-,1SB,1SB,2M,1SL,1ML,2S,1MB,2M,3-,2S,3-,2C,1CL|15>1/2/3,4>50/55/58,3<30/15/8";
+
+/* What each signal number means, and which log column(s) hold it. */
+const SIGNALS = {
+  1:  { name: "Speed",          cols: ["speed_kmh"] },
+  2:  { name: "Motor RPM",      cols: ["motor_rpm"] },
+  3:  { name: "Battery",        cols: ["soc_pct"] },
+  4:  { name: "Cell temp",      cols: ["cell_temp_max_c"] },
+  5:  { name: "Cell voltage",   cols: ["cell_v_min"] },
+  6:  { name: "Motor temp",     cols: ["motor_temp_c"] },
+  7:  { name: "Inverter temp",  cols: ["inverter_temp_c"] },
+  8:  { name: "Coolant",        cols: ["coolant_temp_c"] },
+  9:  { name: "Power",          cols: ["power_kw"] },
+  10: { name: "Lap delta",      cols: ["lap_delta_s"] },
+  11: { name: "Brakes",         cols: ["brake_f_bar", "brake_r_bar"] },
+  12: { name: "Tyres",          cols: ["tyre_fl_c", "tyre_fr_c", "tyre_rl_c", "tyre_rr_c"] },
+  13: { name: "Lateral g",      cols: ["lat_g"] },
+  14: { name: "Regen",          cols: ["regen_level"] },
+  15: { name: "Fault",          cols: ["fault_level", "fault_code"], alive: "fault_alive" },
+};
+
+/* How many log rows (0.01 s each) between frames for each speed. */
+const ROWS_PER_FRAME = { F: 1, M: 10, S: 100 };
+
+/* If no frame arrives for this long (seconds), the screen shows "no data".
+   A few send intervals for timed speeds, 1.5 s for On change. */
+const TIMEOUT_S = { F: 0.05, M: 0.3, S: 3, C: 1.5 };
+
+/* Our own amber/red limits for the motor and inverter lights.
+   These are NOT the 3 sheet warnings, just when each light changes colour.
+   Check them against your logs (the console prints every column's range). */
+const LIGHT_LIMITS = {
+  6: { amber: 110, red: 130 },   // motor °C
+  7: { amber: 60,  red: 75  },   // inverter °C
+};
+
+/* Look of the page: "classic" (black, green and blue), "cockpit" (teal dials)
+   or "blueprint" (blue line art). THEME button / T key cycles through them. */
+const DEFAULT_THEME = "classic";
+const THEMES = ["classic", "cockpit", "blueprint"];
+
+/* Tyre card colours on the on-demand page, °C. */
+const TYRE_TEMPS = { cold: 60, hot: 95, over: 110 };
+
+/* Speed trace graph settings. */
+const TRACE_SECONDS = 10;        // how much history the trace shows
+const SPEED_MAX = 140;           // top of the graph, km/h (check your logs' max speed)
+const SPEED_GRID = [40, 80, 120];
+
+/* Fault codes, shown as the fault light's text. */
+const FAULT_TEXT = { 0: "OK", 101: "LV battery low", 201: "Power derate", 301: "BMS fault – stop" };
+
+/* =====================================================================
+   2. READ THE CONFIG LINE
+   "CT2|event|15 placements|3 warnings"
+   Placement: lane digit, speed letter (F/M/S/C/-), form letter for lane 1.
+   Warning:   signal, < (bad when falling) or > (bad when rising), info/warning/critical.
+   ===================================================================== */
+function parseConfig(line) {
+  const parts = line.trim().split("|");
+  if (parts.length !== 4) throw new Error("CONFIG needs 4 parts separated by |");
+  const [version, event, placementText, warningText] = parts;
+
+  const placements = {};
+  const list = placementText.split(",");
+  if (list.length !== 15) throw new Error("CONFIG needs 15 placements, found " + list.length);
+  list.forEach((p, i) => {
+    const m = p.trim().match(/^([123])([FMSC-]?)([LBNG-]?)$/);
+    if (!m) throw new Error("Can't read placement " + (i + 1) + ": " + p);
+    placements[i + 1] = {
+      lane: Number(m[1]),
+      speed: m[2] && m[2] !== "-" ? m[2] : null,   // null = never sent
+      form: m[3] && m[3] !== "-" ? m[3] : null,
+    };
+  });
+
+  const warnings = warningText.split(",").filter(w => w.trim()).map(w => {
+    const m = w.trim().match(/^(\d+)([<>])([\d.]+)\/([\d.]+)\/([\d.]+)$/);
+    if (!m) throw new Error("Can't read warning: " + w);
+    return {
+      signal: Number(m[1]),
+      rising: m[2] === ">",
+      info: Number(m[3]), warn: Number(m[4]), crit: Number(m[5]),
+      tier: "ok",        // current tier from the latest received value
+      latched: false,    // true from the moment critical happens until ACK
+    };
+  });
+
+  return { version, event, placements, warnings };
+}
+
+/* =====================================================================
+   3. READ THE LOG FILE
+   Skip blank lines and "#" notes (we must never use the notes).
+   First remaining line = header. Row n is at time n × 0.01 s.
+   ===================================================================== */
+let log = null;          // { rows, col, duration }
+
+function loadLog(text) {
+  const lines = text.split(/\r?\n/).map(l => l.trim())
+                    .filter(l => l !== "" && !l.startsWith("#"));
+  if (lines.length < 2) { showOverlay("That file has no data rows. Load a lap log CSV."); return; }
+
+  const header = lines[0].split(",").map(h => h.trim());
+  const col = {};
+  header.forEach((name, i) => { col[name] = i; });
+
+  // Make sure every column we need is in this file.
+  const needed = [];
+  for (const s in SIGNALS) {
+    needed.push(...SIGNALS[s].cols);
+    if (SIGNALS[s].alive) needed.push(SIGNALS[s].alive);
+  }
+  const missing = needed.filter(c => !(c in col));
+  if (missing.length) { showOverlay("This log is missing columns: " + missing.join(", ")); return; }
+
+  const rows = [];
+  for (let i = 1; i < lines.length; i++) rows.push(lines[i].split(",").map(Number));
+
+  log = { rows, col, duration: rows.length / 100 };
+
+  // Fresh start for the new log.
+  startTime = null;
+  pausedAt = null;
+  prevRow = -1;
+  $("seek").max = log.duration.toFixed(2);
+  $("seek").disabled = false;
+  $("btn-pause").disabled = false;
+  $("btn-pause").textContent = "Pause";
+  resetReceiver();
+  for (const w of cfg.warnings) { w.tier = "ok"; w.latched = false; }
+  hideOverlay();
+  startBoot();
+
+  printRanges(header, rows);   // last, so it can never block the steps above
+}
+
+/* Helper for tuning: prints min and max of every column to the browser console.
+   Wrapped in try/catch because some preview windows don't support every console feature. */
+function printRanges(header, rows) {
+  try {
+    const lines = header.map((h, i) => {
+      let min = Infinity, max = -Infinity;
+      for (const r of rows) { if (r[i] < min) min = r[i]; if (r[i] > max) max = r[i]; }
+      return h + ": " + min + " to " + max;
+    });
+    console.log("Column ranges in this log:\n" + lines.join("\n"));
+  } catch (err) { /* printing is only a helper; ignore */ }
+}
+
+/* Value(s) of a signal at one row, as an array (tyres have 4, brakes 2). */
+function readSignal(s, row) {
+  return SIGNALS[s].cols.map(c => log.rows[row][log.col[c]]);
+}
+
+/* Is the sender awake at this row? Only the fault controller can go silent. */
+function isAlive(s, row) {
+  const a = SIGNALS[s].alive;
+  return !a || log.rows[row][log.col[a]] !== 0;
+}
+
+function sameValues(a, b) {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
+/* =====================================================================
+   4. WHAT THE DASH HAS RECEIVED  (the heart of the task)
+   For every signal we keep the last value the dash received and when
+   it arrived. The screen only ever shows these, never the raw log.
+   ===================================================================== */
+let rx = {};
+
+function resetReceiver() {
+  for (const s in SIGNALS) rx[s] = { value: null, arrived: -Infinity, lastRow: -1 };
+  resetExtras();       // the event log starts again with the lap
+  speedHistory = [];   // the trace restarts with the lap
+  lastSpeedArrival = null;
+}
+
+function receive(rowIndex) {
+  for (const s in SIGNALS) {
+    const p = cfg.placements[s];
+    const st = rx[s];
+    if (!p || p.lane === 3 || !p.speed) continue;   // lane 3 never leaves the car
+
+    if (p.speed === "C") {
+      // ON CHANGE: walk every row since last time. Take a value only when it
+      // changes; each new whole second also brings a still-alive frame.
+      for (let r = st.lastRow + 1; r <= rowIndex; r++) {
+        if (!isAlive(s, r)) continue;               // silent controller sends nothing
+        const v = readSignal(s, r);
+        if (st.value === null || !sameValues(v, st.value)) {
+          st.value = v; st.arrived = r / 100;       // a change frame
+        } else if (r % 100 === 0) {
+          st.arrived = r / 100;                     // still-alive frame
+        }
+      }
+      st.lastRow = rowIndex;
+    } else {
+      // FAST / MEDIUM / SLOW: frames go out every N rows. The value on screen
+      // is the one from the most recent frame. Example: Slow at row 1273
+      // (12.73 s) -> frame row 1200 (12.00 s).
+      const step = ROWS_PER_FRAME[p.speed];
+      const frameRow = Math.floor(rowIndex / step) * step;
+      if (frameRow > st.lastRow) {
+        if (isAlive(s, frameRow)) { st.value = readSignal(s, frameRow); st.arrived = frameRow / 100; }
+        st.lastRow = frameRow;
+      }
+    }
+  }
+}
+
+/* The received value, or null if nothing arrived recently enough ("no data"). */
+function getValue(s, t) {
+  const p = cfg.placements[s], st = rx[s];
+  if (!p || !p.speed || st.value === null) return null;
+  if (t - st.arrived > TIMEOUT_S[p.speed]) return null;
+  return st.value;
+}
+
+/* =====================================================================
+   5. WARNINGS
+   Tier from the received value. Critical latches (keeps flashing) until
+   ACK, even if the value recovers. After ACK, a still-critical value
+   stays steady red; a new move into critical latches again.
+   ===================================================================== */
+function warningFor(s) { return cfg.warnings.find(w => w.signal === s); }
+
+/* The one number a warning checks: brakes use front bias %, tyres the hottest. */
+function warnValue(s, vals) {
+  if (s === 11) { const [f, r] = vals; return f + r > 0 ? (100 * f) / (f + r) : 0; }
+  if (s === 12) return Math.max(...vals);
+  return vals[0];
+}
+
+function tierFor(w, v) {
+  const bad = lim => (w.rising ? v >= lim : v <= lim);
+  if (bad(w.crit)) return "critical";
+  if (bad(w.warn)) return "warning";
+  if (bad(w.info)) return "info";
+  return "ok";
+}
+
+function updateWarnings(t) {
+  for (const w of cfg.warnings) {
+    const vals = getValue(w.signal, t);
+    const tier = vals ? tierFor(w, warnValue(w.signal, vals)) : "nodata";
+    if (tier === "critical" && w.tier !== "critical") w.latched = true;
+    if (RANK[tier] > RANK[w.tier]) {
+      pulseSignal(w.signal, tier); playAlert(tier);
+      if (w.signal !== 15) logEvent(t, SIGNALS[w.signal].name + " " + tier, tier);   // faults are logged by code below
+    }
+    w.tier = tier;
+  }
+}
+
+/* ---------- Warning sounds (Web Audio, no files needed) ----------
+   info: one soft chime · warning: one longer tone · critical: "beep beep",
+   repeated about once a second until ACK. Browsers only allow sound after the first
+   click or key press, so the audio starts on the first interaction. */
+let audioCtx = null;
+let soundOn = true;
+let lastAlarm = 0;
+const CRITICAL_REPEAT_MS = 900;   // "beep beep" repeats this often until ACK
+
+function ensureAudio() {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === "suspended") audioCtx.resume();
+  } catch (err) { /* no audio available: the dash still works silently */ }
+}
+
+function beep(freq, dur, delay, type, vol) {
+  if (!audioCtx || !soundOn || audioCtx.state !== "running") return;
+  const t0 = audioCtx.currentTime + delay;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.type = type; osc.frequency.value = freq;
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.exponentialRampToValueAtTime(vol, t0 + 0.012);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(gain).connect(audioCtx.destination);
+  osc.start(t0); osc.stop(t0 + dur + 0.03);
+}
+
+function playAlert(tier) {
+  if (tier === "info") beep(880, 0.25, 0, "sine", 0.12);
+  if (tier === "warning") beep(660, 0.35, 0, "square", 0.07);          // one longer tone
+  if (tier === "critical") {
+    // "beep beep": two short, sharp, high beeps
+    beep(1400, 0.11, 0, "square", 0.12);
+    beep(1400, 0.11, 0.17, "square", 0.12);
+    lastAlarm = performance.now();
+  }
+}
+
+/* Called every frame: keeps sounding while a critical alert waits for ACK. */
+function alarmTick() {
+  if (pausedAt !== null) return;
+  if (cfg.warnings.some(w => w.latched) && performance.now() - lastAlarm > CRITICAL_REPEAT_MS) playAlert("critical");
+}
+
+function toggleSound() {
+  soundOn = !soundOn;
+  $("btn-sound").textContent = soundOn ? "Sound on" : "Sound off";
+  ensureAudio();
+}
+
+/* Order of tiers, so we can tell when a warning gets worse. */
+const RANK = { nodata: 0, ok: 0, info: 1, warning: 2, critical: 3 };
+const PULSE_COLOUR = { info: "rgba(56,198,255,.9)", warning: "rgba(255,178,26,.9)", critical: "rgba(255,45,61,.95)" };
+
+/* Restart the one-shot pulse animation on every widget showing this signal. */
+function pulseSignal(s, tier) {
+  document.querySelectorAll('[data-signal="' + s + '"]').forEach(el => {
+    el.style.setProperty("--pulse-c", PULSE_COLOUR[tier]);
+    el.classList.remove("pulse");
+    void el.offsetWidth;            // forces the browser to restart the animation
+    el.classList.add("pulse");
+  });
+}
+
+/* How a warning looks: flashing while latched, steady red once acknowledged. */
+function displayLevel(w) {
+  if (w.latched) return "critical";
+  if (w.tier === "critical") return "red";
+  return w.tier;   // ok / info / warning / nodata
+}
+
+function ack() {
+  if (cfg.warnings.some(w => w.latched)) logEvent(lastT, "Driver pressed ACK", "ok");
+  for (const w of cfg.warnings) w.latched = false;
+}
+
+/* ---------- Event log on the on-demand page ----------
+   Warnings, fault codes, a silent fault controller and ACK presses,
+   with the lap time they happened (newest first, last 3 shown).      */
+let events = [], eventsVersion = 0, shownEventsVersion = -1;
+let prevFault, lastT = 0;
+
+function resetExtras() {
+  events = []; eventsVersion++; prevFault = undefined;
+}
+
+function logEvent(t, text, level) {
+  events.unshift({ t, text, level });
+  if (events.length > 30) events.pop();
+  eventsVersion++;
+}
+
+function trackFault(t) {
+  const p = cfg.placements[15];
+  if (!p || p.lane === 3 || !p.speed) return;
+  const f = getValue(15, t);
+  const key = f ? String(f[1]) : "silent";
+  if (prevFault !== undefined && key !== prevFault) {
+    if (!f) logEvent(t, "Fault controller silent", "warning");
+    else if (f[1] === 0) logEvent(t, prevFault === "silent" ? "Fault controller back" : "Fault cleared", "ok");
+    else logEvent(t, FAULT_TEXT[f[1]] || "Fault code " + f[1], f[0] >= 3 ? "critical" : f[0] >= 2 ? "warning" : "info");
+  }
+  prevFault = key;
+}
+
+function renderExtras(t) {
+  if (!$("page-detail").classList.contains("active")) return;
+
+  // Event log, rebuilt only when something new happened
+  if (eventsVersion !== shownEventsVersion) {
+    shownEventsVersion = eventsVersion;
+    const list = $("event-list");
+    list.textContent = "";
+    if (!events.length) {
+      const li = document.createElement("li"); li.className = "empty"; li.textContent = "No events yet"; list.appendChild(li);
+    }
+    for (const e of events.slice(0, 3)) {
+      const li = document.createElement("li");
+      li.dataset.level = e.level;
+      const tt = document.createElement("span"); tt.className = "et"; tt.textContent = e.t.toFixed(1) + " s";
+      const tx = document.createElement("span"); tx.className = "ex"; tx.textContent = e.text;
+      li.append(tt, tx);
+      list.appendChild(li);
+    }
+  }
+}
+
+/* ---------- Intro soundtrack (original, made in the browser) ----------
+   Timed to the start-up sequence:
+   0.0–1.2 s  engine revs up under a rising whoosh while the name appears
+   1.2 s      impact hit as the instruments start their sweep
+   1.2–3.0 s  driving kick, hi-hat and bass groove
+   3.0 s      closing synth stab as the lap goes live
+   Uses the same Sound on/off (M) switch as the warnings.               */
+const INTRO_MUSIC = true;
+let noiseBuf = null;
+
+function noiseSource() {
+  if (!noiseBuf) {
+    const len = audioCtx.sampleRate;
+    noiseBuf = audioCtx.createBuffer(1, len, audioCtx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const src = audioCtx.createBufferSource();
+  src.buffer = noiseBuf; src.loop = true;
+  return src;
+}
+
+function sweepNoise(out, t, dur, f0, f1, vol, type) {
+  const src = noiseSource(), f = audioCtx.createBiquadFilter(), g = audioCtx.createGain();
+  f.type = type; f.Q.value = 1.2;
+  f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(0.0001, t);
+  if (f1 > f0) { g.gain.exponentialRampToValueAtTime(vol, t + dur * 0.9); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); }
+  else { g.gain.exponentialRampToValueAtTime(vol, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); }
+  src.connect(f).connect(g).connect(out);
+  src.start(t); src.stop(t + dur + 0.05);
+}
+
+function kick(out, t, vol) {
+  const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+  o.type = "sine";
+  o.frequency.setValueAtTime(160, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.13);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.28);
+  o.connect(g).connect(out); o.start(t); o.stop(t + 0.3);
+}
+
+function hat(out, t) {
+  const src = noiseSource(), f = audioCtx.createBiquadFilter(), g = audioCtx.createGain();
+  f.type = "highpass"; f.frequency.value = 7000;
+  g.gain.setValueAtTime(0.09, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+  src.connect(f).connect(g).connect(out); src.start(t); src.stop(t + 0.07);
+}
+
+function bassNote(out, freq, t, dur) {
+  const o = audioCtx.createOscillator(), f = audioCtx.createBiquadFilter(), g = audioCtx.createGain();
+  o.type = "square"; o.frequency.value = freq;
+  f.type = "lowpass"; f.frequency.setValueAtTime(900, t); f.frequency.exponentialRampToValueAtTime(220, t + dur);
+  g.gain.setValueAtTime(0.16, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(f).connect(g).connect(out); o.start(t); o.stop(t + dur + 0.02);
+}
+
+function playIntro() {
+  if (!audioCtx || !soundOn || audioCtx.state !== "running") return;
+  const T = audioCtx.currentTime + 0.05;
+  const out = audioCtx.createGain(); out.gain.value = 0.8;
+  const comp = audioCtx.createDynamicsCompressor();
+  out.connect(comp).connect(audioCtx.destination);
+
+  // Engine: a filtered sawtooth that blips, then revs up
+  const eng = audioCtx.createOscillator(), ef = audioCtx.createBiquadFilter(), eg = audioCtx.createGain();
+  eng.type = "sawtooth";
+  eng.frequency.setValueAtTime(45, T);
+  eng.frequency.exponentialRampToValueAtTime(75, T + 0.3);
+  eng.frequency.exponentialRampToValueAtTime(52, T + 0.5);
+  eng.frequency.exponentialRampToValueAtTime(200, T + 1.15);
+  ef.type = "lowpass"; ef.Q.value = 7;
+  ef.frequency.setValueAtTime(300, T); ef.frequency.exponentialRampToValueAtTime(2000, T + 1.15);
+  eg.gain.setValueAtTime(0.0001, T); eg.gain.exponentialRampToValueAtTime(0.2, T + 0.12);
+  eg.gain.setValueAtTime(0.2, T + 1.05); eg.gain.exponentialRampToValueAtTime(0.0001, T + 1.3);
+  eng.connect(ef).connect(eg).connect(out); eng.start(T); eng.stop(T + 1.35);
+
+  // Whoosh rising into the hit
+  sweepNoise(out, T + 0.15, 1.05, 300, 7000, 0.14, "bandpass");
+
+  // Impact as the instruments start sweeping
+  const hit = T + 1.2;
+  kick(out, hit, 1.0);
+  sweepNoise(out, hit, 0.6, 9000, 1500, 0.18, "lowpass");
+
+  // Groove: kick on the beat, hat off the beat, a bass riff underneath
+  const step = 0.15;
+  const riff = [110, 110, 0, 110, 131, 0, 147, 131, 110, 110, 0, 165];
+  for (let i = 0; i < 12; i++) {
+    const t = hit + i * step;
+    if (i % 2 === 0) kick(out, t, 0.75); else hat(out, t);
+    if (riff[i]) bassNote(out, riff[i], t, step * 0.9);
+  }
+
+  // Closing stab
+  const end = T + 3.0;
+  kick(out, end, 0.9);
+  for (const f of [220, 261.63, 329.63, 440]) {
+    const o = audioCtx.createOscillator(), lf = audioCtx.createBiquadFilter(), g = audioCtx.createGain();
+    o.type = "sawtooth"; o.frequency.value = f; o.detune.value = (Math.random() - 0.5) * 14;
+    lf.type = "lowpass"; lf.frequency.setValueAtTime(3000, end); lf.frequency.exponentialRampToValueAtTime(500, end + 0.6);
+    g.gain.setValueAtTime(0.06, end); g.gain.exponentialRampToValueAtTime(0.0001, end + 0.7);
+    o.connect(lf).connect(g).connect(out); o.start(end); o.stop(end + 0.75);
+  }
+}
+
+/* ---------- Start-up sequence ----------
+   Like a real race dash switching on: the team name, then every
+   instrument sweeps full scale and back and every light cycles through
+   its colours. No log data is shown during it; the lap clock starts
+   only when it ends. Set BOOT_SEQUENCE to false to skip it.          */
+const BOOT_SEQUENCE = true;
+const BOOT_MS = 3200;
+let booting = false, bootStart = null;
+
+function startBoot() {
+  if (!BOOT_SEQUENCE) return;
+  booting = true; bootStart = null;
+  const b = $("boot");
+  b.classList.remove("run"); void b.offsetWidth; b.classList.add("run");
+  if (INTRO_MUSIC) playIntro();
+  else [523, 659, 784, 1047].forEach((f, i) => beep(f, 0.14, i * 0.11, "sine", 0.07));   // simple chime
+}
+
+function endBoot(now) {
+  booting = false;
+  $("boot").classList.remove("run");
+  startTime = now; prevRow = -1;
+  resetReceiver();
+}
+
+function runBoot(now) {
+  if (bootStart === null) bootStart = now;
+  const k = (now - bootStart) / BOOT_MS;
+  if (k >= 1) { endBoot(now); return; }
+  const k2 = clamp((k - 0.38) / 0.62, 0, 1);          // instrument sweep after the name
+  const s = Math.sin(Math.PI * k2);                   // 0 -> full -> 0
+  const lightLvl = k2 <= 0 ? "nodata" : k2 < 1 / 3 ? "ok" : k2 < 2 / 3 ? "warning" : "red";
+
+  for (const id of ["w-soc", "w-cell"]) { const el = $(id); el.dataset.lvl = "ok"; el.querySelector(".fill").style.height = (s * 100) + "%"; }
+  const pw = $("w-power"); pw.dataset.lvl = "plain"; pw.querySelector(".fill").style.width = (s * 100) + "%";
+  for (const id of ["w-fault", "w-motor", "w-inv"]) $(id).dataset.lvl = lightLvl;
+  $("fault-state").textContent = "Self test";
+  $("banner").hidden = true;
+  drawSpeedGraph(0, [SPEED_MAX * s]);
+  $("speed-val").textContent = "";
+  $("status").textContent = "System check";
+}
+
+/* =====================================================================
+   6. CLOCK
+   Seconds into the lap = time since loading, looped with %.
+   One second of log = one second on screen.
+   ===================================================================== */
+let startTime = null;
+let pausedAt = null;     // log time we're frozen at, or null while playing
+let lastNow = 0;
+let seeking = false;
+let prevRow = -1;
+
+function update(now) {
+  requestAnimationFrame(update);
+  lastNow = now;
+  setLive(!log ? "idle" : booting ? "boot" : pausedAt !== null ? "paused" : "live");
+  if (!log || !cfg) return;
+  if (booting) { runBoot(now); return; }
+  if (startTime === null) startTime = now;
+
+  const elapsed = Math.max(0, (now - startTime) / 1000);   // first frame can be slightly negative
+  const t = pausedAt !== null ? pausedAt : elapsed % log.duration;
+  const rowIndex = Math.min(log.rows.length - 1, Math.floor(t * 100 + 1e-6));
+
+  if (rowIndex < prevRow) resetReceiver();   // the lap looped: start receiving afresh
+  prevRow = rowIndex;
+
+  lastT = t;
+  receive(rowIndex);
+  updateWarnings(t);
+  trackFault(t);
+  alarmTick();
+  render(t);
+  renderExtras(t);
+  $("status").textContent = `${t.toFixed(1)} / ${log.duration.toFixed(1)} s`;
+  if (!seeking) $("seek").value = t.toFixed(2);
+}
+
+/* LIVE / PAUSED / SYSTEM CHECK badge in the header. */
+let liveState = null;
+function setLive(state) {
+  if (state === liveState) return;
+  liveState = state;
+  const el = $("live");
+  el.dataset.state = state;
+  el.textContent = { idle: "NO LOG", boot: "SYSTEM CHECK", paused: "PAUSED", live: "LIVE" }[state];
+}
+
+/* Testing controls (outside the driver's screen): pause and jump.
+   Jumping back resets what the dash has received, exactly like a loop. */
+function currentTime() {
+  if (pausedAt !== null) return pausedAt;
+  return Math.max(0, (lastNow - startTime) / 1000) % log.duration;
+}
+function togglePause() {
+  if (!log) return;
+  if (booting) endBoot(lastNow);
+  if (pausedAt === null) { pausedAt = currentTime(); $("btn-pause").textContent = "Play"; }
+  else { startTime = lastNow - pausedAt * 1000; pausedAt = null; $("btn-pause").textContent = "Pause"; }
+}
+function seekTo(sec) {
+  if (!log) return;
+  if (booting) endBoot(lastNow);
+  sec = clamp(sec, 0, log.duration - 0.01);
+  if (pausedAt !== null) pausedAt = sec;
+  else startTime = lastNow - sec * 1000;
+}
+
+/* =====================================================================
+   7. DRAW THE SCREEN
+   Elements are created once in the HTML; here we only change text,
+   sizes and the data-lvl attribute that picks the colour.
+   ===================================================================== */
+const $ = id => document.getElementById(id);
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x));
+
+/* Colour level for a widget that isn't a light. */
+function levelFor(s, vals) {
+  const w = warningFor(s);
+  if (w) return displayLevel(w);
+  return vals ? "plain" : "nodata";
+}
+
+/* Colour level for a light. */
+function lightLevel(s, vals) {
+  const w = warningFor(s);
+  if (w) return displayLevel(w);
+  if (!vals) return "nodata";
+  if (s === 15) return ["ok", "info", "warning", "red"][vals[0]] || "red";
+  const lim = LIGHT_LIMITS[s];
+  if (!lim) return "ok";
+  return vals[0] >= lim.red ? "red" : vals[0] >= lim.amber ? "warning" : "ok";
+}
+
+function vbar(id, s, t, min, max) {
+  const el = $(id); if (el.hidden) return;
+  const vals = getValue(s, t);
+  el.dataset.lvl = levelFor(s, vals);
+  el.querySelector(".fill").style.height = (vals ? clamp((vals[0] - min) / (max - min) * 100, 0, 100) : 0) + "%";
+}
+
+function hbar(id, s, t, min, max) {
+  const el = $(id); if (el.hidden) return;
+  const vals = getValue(s, t);
+  el.dataset.lvl = levelFor(s, vals);
+  el.querySelector(".fill").style.width = (vals ? clamp((vals[0] - min) / (max - min) * 100, 0, 100) : 0) + "%";
+}
+
+function light(id, s, t) {
+  const el = $(id); if (el.hidden) return null;
+  const vals = getValue(s, t);
+  el.dataset.lvl = lightLevel(s, vals);
+  return vals;
+}
+
+function detail(id, s, t, format) {
+  const el = $(id); if (el.hidden) return;
+  const vals = getValue(s, t);
+  const v = el.querySelector(".v");
+  el.dataset.lvl = levelFor(s, vals);
+  v.textContent = vals ? format(vals) : "--";
+  v.classList.toggle("nodata", !vals);
+  return vals;
+}
+
+function render(t) {
+  // Speed: number
+  drawSpeedGraph(t);
+
+  // Bars: battery 0–100 %, cell temp 20–65 °C, power 0–80 kW
+  vbar("w-soc", 3, t, 0, 100);
+  vbar("w-cell", 4, t, 20, 65);
+  hbar("w-power", 9, t, 0, 80);
+
+  // Lights
+  light("w-motor", 6, t);
+  light("w-inv", 7, t);
+  const fault = light("w-fault", 15, t);
+  $("fault-state").textContent = fault ? (FAULT_TEXT[fault[1]] || "Code " + fault[1]) : "No signal";
+
+  // On-demand page
+  detail("d-cellv", 5, t, v => v[0].toFixed(2) + " V");
+  detail("d-inv", 7, t, v => Math.round(v[0]) + " °C");
+  detail("d-coolant", 8, t, v => Math.round(v[0]) + " °C");
+  const d = detail("d-delta", 10, t, v => (v[0] >= 0 ? "+" : "−") + Math.abs(v[0]).toFixed(2) + " s");
+  const dv = $("d-delta").querySelector(".v");
+  dv.classList.toggle("faster", !!d && d[0] < 0);
+  dv.classList.toggle("slower", !!d && d[0] > 0);
+  detail("d-regen", 14, t, v => String(v[0]));
+
+  const ty = getValue(12, t);
+  $("d-tyres").querySelectorAll(".tyre").forEach((card, i) => {
+    const el = card.querySelector(".v");
+    el.textContent = ty ? Math.round(ty[i]) : "--";
+    el.classList.toggle("nodata", !ty);
+    const c = ty ? ty[i] : null;
+    card.style.setProperty("--p", c === null ? 0 : clamp(c / TYRE_TEMPS.over, 0, 1));
+    card.dataset.temp = c === null ? "" : c >= TYRE_TEMPS.over ? "over" : c >= TYRE_TEMPS.hot ? "hot" : c < TYRE_TEMPS.cold ? "cold" : "";
+  });
+
+  // Banner while any critical is waiting for ACK
+  const latched = cfg.warnings.filter(w => w.latched).map(w => SIGNALS[w.signal].name);
+  $("banner").hidden = latched.length === 0;
+  if (latched.length) $("banner").textContent = latched.join(" + ") + " critical – press ACK";
+}
+
+/* ---------- Speed trace graph ----------
+   Only received speed frames go into the history, so the trace has the
+   same steps as the data feed (Medium = a new point every 0.1 s). A gap
+   in the line means no frames arrived ("no data"). */
+let speedHistory = [];
+let lastSpeedArrival = null;
+
+function drawSpeedGraph(t, testValue) {
+  if ($("w-speed").hidden) return;   // speed not on the main screen in this config
+
+  // 1. Record: add a point each time a new speed frame has arrived.
+  //    (testValue is only used by the start-up sweep and is never recorded.)
+  const sp = testValue !== undefined ? testValue : getValue(1, t);
+  if (testValue !== undefined) { /* self-test: nothing to record */ }
+  else if (sp && rx[1].arrived !== lastSpeedArrival) {
+    speedHistory.push({ t: rx[1].arrived, v: sp[0] });
+    lastSpeedArrival = rx[1].arrived;
+  } else if (!sp && testValue === undefined && speedHistory.length && speedHistory[speedHistory.length - 1].v !== null) {
+    speedHistory.push({ t, v: null });    // break the line
+  }
+  while (speedHistory.length && speedHistory[0].t < t - TRACE_SECONDS - 1) speedHistory.shift();
+  if (!$("page-main").classList.contains("active")) return;   // keep recording, draw only when visible
+
+  // 2. Size the canvas to its box (sharp on high-DPI screens).
+  const canvas = $("speed-graph");
+  const dpr = window.devicePixelRatio || 1;
+  const W = canvas.clientWidth, H = canvas.clientHeight;
+  if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) {
+    canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+
+  if (cfg.placements[1].form !== "G") { drawSpeedGauge(ctx, W, H, sp); return; }
+
+  const left = 10, right = W - 130, top = 40, bottom = H - 12;
+  const x = time => right - (t - time) / TRACE_SECONDS * (right - left);
+  const y = v => bottom - clamp(v / SPEED_MAX, 0, 1) * (bottom - top);
+
+  // 3. Grid lines with speed labels.
+  ctx.font = "15px " + getComputedStyle(document.body).fontFamily;
+  ctx.textBaseline = "middle";
+  for (const g of SPEED_GRID) {
+    ctx.strokeStyle = "rgba(47,123,255,.18)"; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(left, y(g)); ctx.lineTo(right, y(g)); ctx.stroke();
+    ctx.fillStyle = "#5f86c9"; ctx.fillText(g, left + 4, y(g) - 10);
+  }
+
+  // 4. Split the history into unbroken runs, then draw area + glowing line.
+  const runs = [];
+  let run = [];
+  for (const p of speedHistory) {
+    if (p.v === null) { if (run.length) runs.push(run); run = []; }
+    else if (p.t >= t - TRACE_SECONDS) run.push(p);
+  }
+  if (run.length) runs.push(run);
+
+  for (const r of runs) {
+    if (r.length < 2) continue;
+    const grad = ctx.createLinearGradient(0, top, 0, bottom);
+    grad.addColorStop(0, "rgba(47,123,255,.35)");
+    grad.addColorStop(1, "rgba(47,123,255,0)");
+    ctx.beginPath();
+    ctx.moveTo(x(r[0].t), bottom);
+    for (const p of r) ctx.lineTo(x(p.t), y(p.v));
+    ctx.lineTo(x(r[r.length - 1].t), bottom);
+    ctx.closePath();
+    ctx.fillStyle = grad; ctx.fill();
+
+    ctx.beginPath();
+    r.forEach((p, i) => i ? ctx.lineTo(x(p.t), y(p.v)) : ctx.moveTo(x(p.t), y(p.v)));
+    ctx.strokeStyle = "#8cc0ff"; ctx.lineWidth = 2.5; ctx.lineJoin = "round";
+    ctx.shadowColor = "rgba(47,123,255,.95)"; ctx.shadowBlur = 12;
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+  }
+
+  // 5. The live tip: a dot at "now" and the current value beside it.
+  const label = $("speed-val");
+  if (sp) {
+    ctx.beginPath(); ctx.arc(right, y(sp[0]), 6, 0, Math.PI * 2);
+    ctx.fillStyle = "#fff"; ctx.shadowColor = "#2f7bff"; ctx.shadowBlur = 16; ctx.fill(); ctx.shadowBlur = 0;
+    label.textContent = Math.round(sp[0]);
+    label.style.top = clamp(y(sp[0]), 40, H - 32) + "px";
+  } else {
+    label.textContent = "no data";
+    label.style.top = "50%";
+  }
+  label.classList.toggle("nodata", !sp);
+}
+
+/* ---------- Speed gauge (form B on the sheet) ----------
+   A 270° arc that fills from 0 to SPEED_MAX, with the received speed in
+   the centre, like the example dashboard's gauge. */
+function drawSpeedGauge(ctx, W, H, sp) {
+  if (document.body.classList.contains("theme-cockpit")) return drawNeedleGauge(ctx, W, H, sp);
+  const lw = 16;
+  const r = Math.min(W / 2 - 50, (H - 58) / 1.71);   // room outside the arc for labels
+  const cx = W / 2, cy = 34 + r;
+  const start = 0.75 * Math.PI, sweep = 1.5 * Math.PI;
+  const frac = sp ? clamp(sp[0] / SPEED_MAX, 0, 1) : 0;
+  const font = getComputedStyle(document.body).fontFamily;
+
+  // Thick glowing outer bezel, then a thin inner ring
+  ctx.lineWidth = 4; ctx.lineCap = "round";
+  ctx.strokeStyle = "#c3cad4"; ctx.shadowColor = "rgba(210,218,230,.75)"; ctx.shadowBlur = 14;
+  ctx.beginPath(); ctx.arc(cx, cy, r + lw / 2 + 6, start, start + sweep); ctx.stroke();
+  ctx.shadowBlur = 0; ctx.lineWidth = 1.5; ctx.lineCap = "butt";
+  ctx.strokeStyle = "rgba(174,182,194,.3)";
+  ctx.beginPath(); ctx.arc(cx, cy, r - lw / 2 - 7, 0, Math.PI * 2); ctx.stroke();
+
+  // Segmented arc: faint unlit blocks, solid lit blocks up to the speed
+  const N = 28, gap = 0.022;
+  const lit = frac * N;
+  for (let i = 0; i < N; i++) {
+    const a0 = start + sweep * (i / N) + gap / 2;
+    const a1 = start + sweep * ((i + 1) / N) - gap / 2;
+    ctx.lineWidth = lw;
+    if (sp && i < lit) {
+      const end = Math.min(a1, start + sweep * frac);
+      ctx.strokeStyle = i >= lit - 1 ? "#ffffff" : "#b9c1cc";
+      ctx.shadowColor = "rgba(210,218,230,.6)"; ctx.shadowBlur = 12;
+      ctx.beginPath(); ctx.arc(cx, cy, r, a0, Math.max(a0 + 0.01, end)); ctx.stroke();
+      ctx.shadowBlur = 0;
+      if (end < a1) {   // the rest of a partly lit block stays faint
+        ctx.strokeStyle = "rgba(174,182,194,.12)";
+        ctx.beginPath(); ctx.arc(cx, cy, r, end, a1); ctx.stroke();
+      }
+    } else {
+      ctx.strokeStyle = sp ? "rgba(174,182,194,.12)" : "rgba(255,178,26,.18)";
+      ctx.beginPath(); ctx.arc(cx, cy, r, a0, a1); ctx.stroke();
+    }
+  }
+
+  // Scale labels every 20 km/h, outside the arc
+  ctx.font = "600 15px " + font;
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillStyle = "#87909c";
+  for (let v = 0; v <= SPEED_MAX; v += 20) {
+    const a = start + sweep * (v / SPEED_MAX);
+    ctx.fillText(v, cx + Math.cos(a) * (r + lw / 2 + 22), cy + Math.sin(a) * (r + lw / 2 + 22));
+  }
+
+  // Unit under the number
+  ctx.fillStyle = "#eef1f5"; ctx.font = "700 17px " + font;
+  ctx.fillText("KM/H", cx, cy + 54);
+
+  // Centre value
+  const label = $("speed-val");
+  label.textContent = sp ? Math.round(sp[0]) : "no data";
+  label.classList.toggle("nodata", !sp);
+  label.style.top = cy + "px";
+}
+
+/* ---------- Needle dial (cockpit theme) ----------
+   Same data as the ring gauge: the received speed, held between frames. */
+/* Colours of the needle dial for each theme. */
+const GAUGE_TEAL = {
+  faceIn: "#17364d", faceOut: "#08121b", bezel: "#0f3d47", edge: "#2fe0e6", glow: "rgba(47,224,230,.95)",
+  band: "#5ff0f4", band2: null, tickMajor: "#d6f6f8", tickMinor: "rgba(47,224,230,.55)", label: "#d6f6f8",
+  needle: "#ff2a3d", needleGlow: "rgba(255,42,61,.9)", hub: "#0a1620", unit: "#62a7ae", brand: "rgba(47,224,230,.35)",
+};
+const GAUGE_CLASSIC = {
+  faceIn: "#161c27", faceOut: "#040506", bezel: "#0f2347", edge: "#4a95ff", glow: "rgba(47,123,255,.95)",
+  band: "#1f6bff", band2: "#7fe0ff", tickMajor: "#eef2f7", tickMinor: "rgba(160,170,185,.55)", label: "#d3d9e2",
+  needle: "#ff3b3b", needleGlow: "rgba(255,59,59,.9)", hub: "#000", unit: "#8a919c", brand: "rgba(200,210,225,.3)",
+};
+
+function drawNeedleGauge(ctx, W, H, sp) {
+  const r = Math.min(W / 2 - 20, (H - 18) / 1.71);
+  const cx = W / 2, cy = 9 + r;
+  const start = 0.75 * Math.PI, sweep = 1.5 * Math.PI;
+  const frac = sp ? clamp(sp[0] / SPEED_MAX, 0, 1) : 0;
+  const font = getComputedStyle(document.body).fontFamily;
+  const base = cy + r * 0.72;   // the dial is cut flat here, like a real binnacle
+  const P = document.body.classList.contains("theme-classic") ? GAUGE_CLASSIC : GAUGE_TEAL;
+
+  // Dial face and rim
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, W, base); ctx.clip();
+  const face = ctx.createRadialGradient(cx, cy, r * 0.1, cx, cy, r);
+  face.addColorStop(0, P.faceIn); face.addColorStop(1, P.faceOut);
+  ctx.fillStyle = face;
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+  // Thick bezel: dark base ring, bright outer edge, soft glow
+  ctx.lineWidth = 12; ctx.strokeStyle = P.bezel;
+  ctx.beginPath(); ctx.arc(cx, cy, r - 6, 0, Math.PI * 2); ctx.stroke();
+  ctx.lineWidth = 3; ctx.strokeStyle = P.edge;
+  ctx.shadowColor = P.glow; ctx.shadowBlur = 18;
+  ctx.beginPath(); ctx.arc(cx, cy, r - 1.5, 0, Math.PI * 2); ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.restore();
+
+  // Bright progress band inside the bezel, up to the current speed
+  if (sp && frac > 0) {
+    let band = P.band;
+    if (P.band2) {   // two-colour sweep, like the earlier blue gauge
+      band = ctx.createLinearGradient(cx - r, 0, cx + r, 0);
+      band.addColorStop(0, P.band); band.addColorStop(1, P.band2);
+    }
+    ctx.lineWidth = 8; ctx.lineCap = "round"; ctx.strokeStyle = band;
+    ctx.shadowColor = P.glow; ctx.shadowBlur = 16;
+    ctx.beginPath(); ctx.arc(cx, cy, r - 6, start, start + sweep * frac); ctx.stroke();
+    ctx.shadowBlur = 0;
+  }
+
+  // Team name printed on the dial face, like a maker's mark (faint, under the needle)
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.font = "italic 700 12px " + font;
+  ctx.fillStyle = P.brand;
+  ctx.fillText("FAST AND FURIOUS", cx, cy - r * 0.34);
+
+  // Ticks every 10, numbers every 20
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.font = "600 18px " + font;
+  for (let v = 0; v <= SPEED_MAX; v += 10) {
+    const a = start + sweep * (v / SPEED_MAX);
+    const major = v % 20 === 0;
+    const r1 = r - 16, r2 = r1 - (major ? 14 : 7);
+    ctx.lineCap = "butt";
+    ctx.lineWidth = major ? 2.5 : 1.5;
+    ctx.strokeStyle = major ? P.tickMajor : P.tickMinor;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+    ctx.lineTo(cx + Math.cos(a) * r2, cy + Math.sin(a) * r2);
+    ctx.stroke();
+    if (major) {
+      ctx.fillStyle = P.label;
+      ctx.fillText(v, cx + Math.cos(a) * (r - 48), cy + Math.sin(a) * (r - 48));
+    }
+  }
+
+  // Angled teal line along the flat bottom
+  ctx.lineWidth = 2; ctx.strokeStyle = P.edge;
+  ctx.shadowColor = P.glow; ctx.shadowBlur = 8;
+  ctx.beginPath();
+  ctx.moveTo(cx - r * 0.72, base); ctx.lineTo(cx + r * 0.72, base);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  // Red needle with glow
+  const a = start + sweep * frac;
+  ctx.save();
+  ctx.translate(cx, cy); ctx.rotate(a);
+  ctx.beginPath();
+  ctx.moveTo(-18, -4); ctx.lineTo(r - 24, -1.3); ctx.lineTo(r - 24, 1.3); ctx.lineTo(-18, 4);
+  ctx.closePath();
+  ctx.fillStyle = sp ? P.needle : "#3a4a55";
+  ctx.shadowColor = sp ? P.needleGlow : "transparent"; ctx.shadowBlur = 14;
+  ctx.fill();
+  ctx.restore();
+  ctx.shadowBlur = 0;
+
+  // Hub
+  ctx.beginPath(); ctx.arc(cx, cy, 11, 0, Math.PI * 2);
+  ctx.fillStyle = P.hub; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = sp ? P.needle : "#3a4a55"; ctx.stroke();
+
+  // Unit and digital value
+  ctx.fillStyle = P.unit; ctx.font = "700 14px " + font;
+  ctx.fillText("KM/H", cx, cy + r * 0.62);
+  const label = $("speed-val");
+  label.textContent = sp ? Math.round(sp[0]) : "no data";
+  label.classList.toggle("nodata", !sp);
+  label.style.top = (cy + r * 0.42) + "px";
+}
+
+/* =====================================================================
+   8. SET-UP: honour the config, wire the buttons and keys
+   ===================================================================== */
+let cfg = null;
+
+function showOverlay(msg) { $("overlay").textContent = msg; $("overlay").hidden = false; }
+function hideOverlay() { $("overlay").hidden = true; }
+
+function applyConfigToLayout() {
+  // Each widget only shows if the config puts its signal in that page's lane.
+  document.querySelectorAll("[data-signal]").forEach(el => {
+    const s = Number(el.dataset.signal);
+    const lane = el.closest("#page-main") ? 1 : 2;
+    const p = cfg.placements[s];
+    el.hidden = !p || p.lane !== lane || !p.speed;
+  });
+
+  // Our main-screen forms. If the sheet says something different, warn.
+  const forms = { 1: ["B", "G"], 3: "B", 4: "B", 6: "L", 7: "L", 9: "B", 15: "L" };
+  const mismatched = Object.keys(forms).filter(s => cfg.placements[s].lane === 1 && ![].concat(forms[s]).includes(cfg.placements[s].form));
+  if (mismatched.length) console.warn("Form on the sheet differs from this layout for signals:", mismatched.join(", "));
+
+  // Speed is drawn as a gauge (form B) or a trace graph (form G), whichever the sheet says.
+  $("w-speed").classList.toggle("as-gauge", cfg.placements[1].form !== "G");
+
+  // Tick marks on bars at each warning threshold.
+  addTicks("w-soc", 3, 0, 100);
+  addTicks("w-cell", 4, 20, 65);
+}
+
+function addTicks(id, s, min, max) {
+  const w = warningFor(s); if (!w) return;
+  const track = $(id).querySelector(".ticks-host") || $(id).querySelector(".track");
+  [w.info, w.warn, w.crit].forEach((lim, i) => {
+    const tick = document.createElement("div");
+    tick.className = "vtick " + ["t-info", "t-warn", "t-crit"][i];
+    tick.style.bottom = clamp((lim - min) / (max - min) * 100, 0, 100) + "%";
+    track.appendChild(tick);
+  });
+}
+
+function togglePage() {
+  $("page-main").classList.toggle("active");
+  $("page-detail").classList.toggle("active");
+}
+
+$("btn-load").addEventListener("click", () => $("file-input").click());
+$("file-input").addEventListener("change", e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => loadLog(reader.result);
+  reader.readAsText(file);
+  e.target.value = "";   // allows loading the same file again
+});
+$("btn-page").addEventListener("click", togglePage);
+$("btn-ack").addEventListener("click", ack);
+$("btn-pause").addEventListener("click", togglePause);
+let theme = DEFAULT_THEME;
+function applyTheme(name) {
+  theme = name;
+  document.body.classList.toggle("theme-cockpit", name !== "blueprint");   // classic shares cockpit's shapes
+  document.body.classList.toggle("theme-classic", name === "classic");
+}
+function nextTheme() { applyTheme(THEMES[(THEMES.indexOf(theme) + 1) % THEMES.length]); }
+$("btn-theme").addEventListener("click", nextTheme);
+$("btn-sound").addEventListener("click", toggleSound);
+
+/* Drop a log file anywhere on the page to load it. */
+function readLogFile(file) {
+  const reader = new FileReader();
+  reader.onload = () => loadLog(reader.result);
+  reader.readAsText(file);
+}
+document.addEventListener("dragover", e => { e.preventDefault(); document.body.classList.add("dragging"); });
+document.addEventListener("dragleave", e => { if (!e.relatedTarget) document.body.classList.remove("dragging"); });
+document.addEventListener("drop", e => {
+  e.preventDefault(); document.body.classList.remove("dragging");
+  const file = e.dataTransfer.files[0];
+  if (file) readLogFile(file);
+});
+
+/* Full screen for demos (F). */
+function toggleFullscreen() {
+  try {
+    if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+    else (document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen).call(document.documentElement);
+  } catch (err) { /* not supported: ignore */ }
+}
+document.addEventListener("pointerdown", ensureAudio);
+document.addEventListener("keydown", ensureAudio);
+applyTheme(DEFAULT_THEME);
+$("seek").addEventListener("input", e => { seeking = true; seekTo(Number(e.target.value)); });
+$("seek").addEventListener("change", () => { seeking = false; });
+document.addEventListener("keydown", e => {
+  const k = e.key.toLowerCase();
+  if (k === "p") togglePage();
+  if (k === "a") ack();
+  if (k === "t") nextTheme();
+  if (k === "m") toggleSound();
+  if (k === "f") toggleFullscreen();
+  if (e.key === " " && e.target.tagName !== "BUTTON") { e.preventDefault(); togglePause(); }
+});
+
+try {
+  cfg = parseConfig(CONFIG);
+  applyConfigToLayout();
+  resetReceiver();
+} catch (err) {
+  showOverlay("Config problem: " + err.message);
+}
+requestAnimationFrame(update);
+</script>
+</body>
+</html>
